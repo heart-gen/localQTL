@@ -10,6 +10,39 @@ To release: rename the `## [Unreleased]` heading to `## [X.Y.Z] - YYYY-MM-DD`, u
 compare links at the bottom, merge, and only then tag `vX.Y.Z`. The release workflow builds
 the GitHub release body from that section and stops if the tag has none.
 
+## [Unreleased]
+
+### Changed
+
+- **`perm_indices_mode` now defaults to `"shared"`: one set of permutations for the run.**
+  `map_permutations`, `map_independent` and the `CisMapper` methods draw `nperm` permutations
+  once, seeded from `seed`, and permute every phenotype with them, as tensorQTL does. Up to 0.4.7
+  the default was `"generator"`, one seeded stream per phenotype. **Permutation results change
+  with this release at the same seed** (`pval_perm`, `pval_beta` and its Beta parameters, and
+  the independent signals that depend on them); observed statistics, slopes and nominal
+  p-values do not. Each phenotype's permutation p-value is as valid as before; the Monte Carlo
+  error of the p-values is now shared across the phenotypes of a run instead of independent.
+  **`perm_indices_mode="generator"` reproduces the results of earlier releases.**
+  `perm_indices_mode=None` means the default. The command line (`--mode cis`,
+  `cis_independent`) uses the library default and has no option for the mode. The shared set is
+  held on the device for the run (`nperm` x samples indices of 8 bytes: 42 MB for 10,000
+  permutations of 526 samples).
+
+  The default was changed after the shared set was measured against what the per-phenotype
+  streams had passed (localQTL 0.4.7):
+  - null phenotypes in simulated admixed cohorts without a causal variant: the fraction with
+    `pval_perm` below .05 is .045 to .054 over the scans with and without local ancestry
+    (9,806 phenotypes each);
+  - the grouped scan on the same kind of null, groups of 1, 3, 5 and 10 phenotypes: .045 to
+    .054 (40 cohorts per group size), within .003 of the per-phenotype streams on the same
+    cohorts;
+  - tensorQTL 1.0.10 on a brain expression cohort (caudate, 207 donors, 10,000 permutations):
+    the same lead variant for every gene, 6,923 eGenes at FDR .05 against tensorQTL's 6,953
+    (the per-phenotype streams: 6,923), 9,065 independent signals against 9,087 (9,051).
+
+  Not measured again under the shared set: the grouped scan on real splicing structure, and
+  power.
+
 ## [0.4.7] - 2026-11-27
 
 ### Fixed

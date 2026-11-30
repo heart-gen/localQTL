@@ -131,7 +131,7 @@ class CisMapper:
             lead_selection: str = "joint",
             pval_fit_method: Optional[str] = None,
             return_null_summary: bool = False,
-            perm_indices_mode: str = "generator",
+            perm_indices_mode: str | None = "shared",
     ) -> pd.DataFrame:
         mt = self.maf_threshold if maf_threshold is None else maf_threshold
         return _map_permutations(
@@ -174,7 +174,7 @@ class CisMapper:
             ancestry_model: str = "main",
             interaction_covariate: Optional[object] = None,
             paired_covariate_df: Optional[pd.DataFrame] = None,
-            perm_indices_mode: str = "generator",
+            perm_indices_mode: str | None = "shared",
     ) -> pd.DataFrame:
         mt = self.maf_threshold if maf_threshold is None else maf_threshold
         return _map_independent(

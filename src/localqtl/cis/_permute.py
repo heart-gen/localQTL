@@ -16,6 +16,7 @@ __all__ = [
     "PermutationStream",
     "SharedPermutations",
     "PERM_INDICES_MODES",
+    "DEFAULT_PERM_INDICES_MODE",
     "resolve_perm_indices_mode",
     "perm_chunk_generator",
     "compute_perm_r2_max",
@@ -23,6 +24,8 @@ __all__ = [
 
 # per-phenotype streams ("generator", "cpu_pinned", "gpu") and the run-wide set ("shared")
 PERM_INDICES_MODES = ("generator", "cpu_pinned", "gpu", "shared")
+# what map_permutations / map_independent use when the caller names no mode
+DEFAULT_PERM_INDICES_MODE = "shared"
 
 
 def _combine_seed(seed: int | None, key: str | int | None) -> int | None:
@@ -77,10 +80,16 @@ def resolve_perm_indices_mode(mode, n_samples: int | None = None, nperm: int = 0
     :class:`SharedPermutations`, built here from ``n_samples``, ``seed`` and ``device``; it is
     passed wherever a mode is and :class:`PermutationStream` reads its rows.  A
     :class:`SharedPermutations` is returned as it is.
+
+    ``None`` is the default: :data:`DEFAULT_PERM_INDICES_MODE` (``"shared"``) where the run is
+    known (``n_samples`` given, as map_permutations / map_independent call this), and a
+    per-phenotype stream (``"generator"``) where it is not, since a shared set belongs to a run.
     """
     if isinstance(mode, SharedPermutations):
         return mode
-    mode = (mode or "generator").lower()
+    if mode is None or mode == "":
+        mode = DEFAULT_PERM_INDICES_MODE if n_samples is not None else "generator"
+    mode = mode.lower()
     if mode == "shared":
         if n_samples is None:
             raise ValueError("perm_indices_mode='shared' is resolved by map_permutations / map_independent, "
