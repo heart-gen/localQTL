@@ -57,6 +57,11 @@ the GitHub release body from that section and stops if the tag has none.
   cost of a lookup does not depend on the number of variants. The values returned are the same
   (sample matching stays case-insensitive, with the same errors for unknown or colliding sample
   IDs), and so are the results of `map_independent`.
+  Measured on that table with this change (one run per tool on one A100 node, 10,000
+  permutations, before release): the search finished in 613 s for the `tensorqtl_flavor` model
+  (6,877 seed phenotypes) and 801 s for `main` (6,779), against 661 s for tensorQTL (6,899);
+  one lookup took 2.9 ms. Run with this lookup and with the 0.4.7 lookup, the first 150 seed
+  phenotypes gave identical output tables for both models.
 
 ## [0.4.7] - 2026-11-27
 
