@@ -99,16 +99,23 @@ def dosage_vector_for_covariate(
     sample_order: pd.Index,
     missing: float | int | None,
 ) -> np.ndarray:
-    """Fetch a dosage row aligned to samples; impute 'missing' to mean of observed."""
-    G_aligned = align_like_casefold(
-        genotype_df,
+    """Fetch a dosage row aligned to samples; impute 'missing' to mean of observed.
+
+    The row is taken first and its samples are ordered afterwards. Ordering the
+    columns of ``genotype_df`` first (as up to 0.4.7) copied every variant of the
+    frame on each call, which is once per conditioning variant in ``map_independent``.
+    """
+    take = _labels_like_casefold(
+        genotype_df.columns,
         like=sample_order,
         axis="columns",
         what="sample IDs in genotype_df.columns",
         strict=True,
     )
 
-    row = G_aligned.loc[variant_id].to_numpy(dtype=np.float32, copy=True)
+    row = genotype_df.loc[variant_id]
+    row = row.reindex(take) if isinstance(row, pd.Series) else row.reindex(columns=take)
+    row = row.to_numpy(dtype=np.float32, copy=True)
     if missing is not None:
         mm = (row == missing)
         if mm.any():
@@ -377,20 +384,17 @@ def residualize_batch_interaction(
     return Y_resid.squeeze(0), G_resid, H_resid, I_resid
 
 
-def align_like_casefold(
-    df: pd.DataFrame, like: pd.Index, axis: str = "index",
+def _labels_like_casefold(
+    labels: pd.Index, like: pd.Index, axis: str = "index",
     what: str = "samples", strict: bool = True,
-) -> pd.DataFrame:
+) -> np.ndarray:
     """
-    Case-insensitive, order-preserving alignment of df to 'like'.
+    The labels of one axis (as strings), in the order of 'like', matched
+    case-insensitively; "__MISSING__" where 'like' has no match and strict is False.
 
-    axis='index'  -> align rows (df.index) to 'like'
-    axis='columns'-> align columns (df.columns) to 'like'
+    Reads the labels only, so its cost does not depend on the size of the frame.
     """
-    if axis not in ("index", "columns"):
-        raise ValueError("axis must be 'index' or 'columns'")
-
-    src = pd.Index(getattr(df, axis).astype(str))
+    src = pd.Index(labels.astype(str))
     src_cf = src.str.casefold()
 
     dup_mask = src_cf.duplicated(keep=False)
@@ -412,14 +416,30 @@ def align_like_casefold(
                 f"{len(missing)} {what} not found (case-insensitive): {list(pd.Index(missing).unique())}"
             )
 
-    take = take.fillna("__MISSING__")
+    return take.fillna("__MISSING__").values
+
+
+def align_like_casefold(
+    df: pd.DataFrame, like: pd.Index, axis: str = "index",
+    what: str = "samples", strict: bool = True,
+) -> pd.DataFrame:
+    """
+    Case-insensitive, order-preserving alignment of df to 'like'.
+
+    axis='index'  -> align rows (df.index) to 'like'
+    axis='columns'-> align columns (df.columns) to 'like'
+    """
+    if axis not in ("index", "columns"):
+        raise ValueError("axis must be 'index' or 'columns'")
+
+    take = _labels_like_casefold(getattr(df, axis), like=like, axis=axis, what=what, strict=strict)
 
     if axis == "index":
-        out = df.reindex(index=take.values)
+        out = df.reindex(index=take)
         if "__MISSING__" in out.index:
             out = out.drop(index="__MISSING__")
     else:
-        out = df.reindex(columns=take.values)
+        out = df.reindex(columns=take)
         if "__MISSING__" in out.columns:
             out = out.drop(columns="__MISSING__")
 
