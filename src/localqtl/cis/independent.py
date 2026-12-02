@@ -1676,7 +1676,7 @@ def map_independent(
         device: str = "auto", beta_approx: bool = True, perm_chunk: int = 2048,
         seed: int | None = None, logger: SimpleLogger | None = None,
         verbose: bool = True, preload_haplotypes: bool = True,
-        tensorqtl_flavor: bool = False, perm_indices_mode: str = "generator",
+        tensorqtl_flavor: bool = False, perm_indices_mode: str | None = "shared",
         mixed_precision: str | None = None, nperm_stage1: int | None = 2000,
         ancestry_model: str = "main",
         interaction_covariate: Optional[object] = None,
@@ -1693,13 +1693,15 @@ def map_independent(
         One phenotype-specific covariate, appended to the shared covariates for
         the phenotypes it lists (tensorQTL ``paired_covariate_df``); the others
         use ``covariates_df`` alone.  Ungrouped mapping only.
-    perm_indices_mode : {"generator", "cpu_pinned", "gpu", "shared"}, default "generator"
-        How the sample permutations are drawn.  ``"generator"`` (and its variants
-        ``"cpu_pinned"`` / ``"gpu"``) gives every phenotype (or group) its own seeded stream.
-        ``"shared"`` draws one seeded set for the run and permutes every phenotype with it
+    perm_indices_mode : {"shared", "generator", "cpu_pinned", "gpu"}, default "shared"
+        How the sample permutations are drawn.  ``"shared"`` (the default; ``None`` means the
+        same) draws one seeded set for the run and permutes every phenotype with it
         (tensorQTL's design): the permutations are drawn once instead of once per phenotype,
         each phenotype's p-value stays valid, and the Monte Carlo error of the p-values is
-        shared across phenotypes instead of independent.  The set is the same on CPU and CUDA.
+        shared across phenotypes instead of independent.  The set is the same on CPU and CUDA
+        and is held on the device (``nperm`` x samples indices of 8 bytes).  ``"generator"``
+        (and its variants ``"cpu_pinned"`` / ``"gpu"``) gives every phenotype (or group) its
+        own seeded stream, the default up to 0.4.7: pass it to reproduce earlier results.
     mixed_precision : {"fp16", "off"}, optional
         CUDA autocast mode of the permutation kernels (no effect on CPU).  ``None`` (default)
         is ``"fp16"`` for the ``main`` scan and ``"off"`` (float32) for an interaction scan,

@@ -904,11 +904,14 @@ def _stream_indices(n, nperm, seed):
 def test_interaction_scan_matches_a_brute_force_replay(n_anc):
     """The single-pass interaction scan reproduces, for every phenotype, the lead (variant, ancestry), its
     R^2, the per-ancestry slopes at the lead and the permutation p-value of a float64 scan that tests one
-    (variant, ancestry) at a time on the same permutations."""
+    (variant, ancestry) at a time on the same permutations (here the per-phenotype streams,
+    ``perm_indices_mode="generator"``; the shared set, the default, is replayed in
+    ``test_shared_mode_permutes_every_phenotype_with_the_same_set``)."""
     from src.localqtl.utils import subseed
     d = _interaction_cohort(n_anc=n_anc)
     nperm, seed = 300, 5
-    res = _perm(d, ancestry_model="interaction", nperm=nperm, seed=seed, perm_chunk=128).set_index("phenotype_id")
+    res = _perm(d, ancestry_model="interaction", nperm=nperm, seed=seed, perm_chunk=128,
+                perm_indices_mode="generator").set_index("phenotype_id")
     ref = _InteractionReference(d)
     assert len(res) == d["phenotype_df"].shape[0]
     for pid, y in d["phenotype_df"].iterrows():
@@ -923,20 +926,25 @@ def test_interaction_scan_matches_a_brute_force_replay(n_anc):
     assert res.loc["g0", "variant_id"] == "v4" and res.loc["g0", "pval_perm"] < 0.05
 
 
+@pytest.mark.parametrize("mode", ["shared", "generator"])
 @pytest.mark.parametrize("n_anc", [2, 3])
-def test_interaction_scan_grouped_matches_a_brute_force_replay(n_anc):
+def test_interaction_scan_grouped_matches_a_brute_force_replay(n_anc, mode):
     """Grouped: the lead is the best (phenotype, variant, ancestry) of the group and every phenotype of the
-    group is permuted with the group's permutations, the null being the maximum over all of them."""
+    group is permuted with the group's permutations, the null being the maximum over all of them.  The
+    group's permutations are the run's shared set (the default) or the group's own stream (``"generator"``)."""
+    from src.localqtl.cis._permute import SharedPermutations
     from src.localqtl.utils import subseed
     d = _interaction_cohort(n_anc=n_anc, seed=33)
     nperm, seed = 300, 9
     ids = list(d["phenotype_df"].index)
     group_s = pd.Series({pid: f"grp{i // 3}" for i, pid in enumerate(ids)})
-    res = _perm(d, ancestry_model="interaction", nperm=nperm, seed=seed, group_s=group_s, perm_chunk=128).set_index("group_id")
+    res = _perm(d, ancestry_model="interaction", nperm=nperm, seed=seed, group_s=group_s, perm_chunk=128,
+                perm_indices_mode=mode).set_index("group_id")
     ref = _InteractionReference(d)
     assert set(res.index) == set(group_s)
+    shared_idx = SharedPermutations(ref.n, seed, "cpu").take(0, nperm).numpy()
     for gid, members in group_s.groupby(group_s).groups.items():
-        idx = _stream_indices(ref.n, nperm, subseed(seed, f"group:{gid}"))
+        idx = shared_idx if mode == "shared" else _stream_indices(ref.n, nperm, subseed(seed, f"group:{gid}"))
         scans = {pid: ref.scan(d["phenotype_df"].loc[pid].to_numpy(), idx) for pid in members}
         best = max(members, key=lambda pid: scans[pid][0].max())
         obs, slopes, _ = scans[best]
@@ -965,6 +973,9 @@ def test_shared_permutations_are_one_seeded_set():
     assert resolve_perm_indices_mode(sp) is sp
     assert isinstance(resolve_perm_indices_mode("shared", n_samples=n, nperm=3, seed=7), SharedPermutations)
     assert resolve_perm_indices_mode(None) == "generator" and resolve_perm_indices_mode("GPU") == "gpu"
+    # None is the default: the shared set where the run is known, a per-phenotype stream where it is not
+    by_default = resolve_perm_indices_mode(None, n_samples=n, nperm=40, seed=7)
+    assert isinstance(by_default, SharedPermutations) and torch.equal(by_default.take(0, 40), full)
     assert resolve_perm_indices_mode("no-such-mode") == "generator"
     with pytest.raises(ValueError, match="samples"):
         PermutationStream(n + 1, 4, torch.device("cpu"), chunk_size=4, mode=sp)
@@ -976,8 +987,9 @@ def test_shared_permutations_are_one_seeded_set():
 
 def test_shared_mode_permutes_every_phenotype_with_the_same_set():
     """``perm_indices_mode="shared"``: each phenotype's p-value is the brute-force one on the run's single
-    index matrix (seeded by the run seed, not by the phenotype), reruns are identical, and the default
-    per-phenotype streams give other p-values for the same observed statistics."""
+    index matrix (seeded by the run seed, not by the phenotype), reruns are identical, it is what a call
+    without ``perm_indices_mode`` (or with ``None``) runs, and the per-phenotype streams
+    (``"generator"``) give other p-values for the same observed statistics."""
     from src.localqtl.cis._permute import SharedPermutations
     d = _interaction_cohort(seed=41)
     nperm, seed = 300, 11
@@ -991,7 +1003,9 @@ def test_shared_mode_permutes_every_phenotype_with_the_same_set():
                                    atol=1.5 / (nperm + 1))
     again = _perm(d, perm_indices_mode="shared", **kw).set_index("phenotype_id")
     pd.testing.assert_frame_equal(res, again)
-    own = _perm(d, **kw).set_index("phenotype_id")
+    pd.testing.assert_frame_equal(res, _perm(d, **kw).set_index("phenotype_id"))                            # the default
+    pd.testing.assert_frame_equal(res, _perm(d, perm_indices_mode=None, **kw).set_index("phenotype_id"))
+    own = _perm(d, perm_indices_mode="generator", **kw).set_index("phenotype_id")
     assert (own["variant_id"] == res["variant_id"]).all()
     np.testing.assert_allclose(own["r2_nominal"], res["r2_nominal"])
     assert not np.allclose(own["pval_perm"], res["pval_perm"])

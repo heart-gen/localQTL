@@ -928,14 +928,14 @@ Permutation indices: per phenotype or shared
 
    * - Mode
      - What is permuted
-   * - ``"generator"`` (default)
+   * - ``"shared"`` (default)
+     - One set of ``nperm`` permutations is drawn for the run, seeded from ``seed``, and every
+       phenotype is permuted with it.  This is tensorQTL's design.
+   * - ``"generator"``
      - Every phenotype (every group, in a grouped scan) has its own stream of permutations,
        seeded from ``seed`` and the phenotype's ID.  A phenotype's result does not depend on
        which other phenotypes are in the run.  ``"cpu_pinned"`` and ``"gpu"`` are variants of
-       it that change where the indices are drawn.
-   * - ``"shared"``
-     - One set of ``nperm`` permutations is drawn for the run, seeded from ``seed``, and every
-       phenotype is permuted with it.  This is tensorQTL's design.
+       it that change where the indices are drawn.  This was the default up to 0.4.7.
 
 Both give a valid permutation p-value for each phenotype: the null of a phenotype is built
 from ``nperm`` permutations of its own values either way.  They differ in two things.
@@ -954,18 +954,32 @@ another seed moves them together.  The size of the error of any one p-value is t
 
 The shared set is drawn on the host from one generator, in order, so it is identical on CPU
 and CUDA and does not depend on ``perm_chunk``.  A run of a subset of the phenotypes with the
-same seed reproduces their rows exactly.
+same seed reproduces their rows exactly.  The set is held on the device for the run:
+``nperm`` x samples indices of 8 bytes (42 MB for 10,000 permutations of 526 samples).
 
 .. code-block:: python
 
-   perm_df = map_permutations(..., nperm=10_000, seed=1, perm_indices_mode="shared")
+   perm_df = map_permutations(..., nperm=10_000, seed=1)          # the shared set (default)
 
    # tensorQTL's scheme in full: its degrees of freedom and permutation scheme, shared permutations
-   perm_df = map_permutations(..., tensorqtl_flavor=True, perm_indices_mode="shared")
+   perm_df = map_permutations(..., tensorqtl_flavor=True)
+
+   # per-phenotype streams, the default up to 0.4.7: reproduces results of those releases
+   perm_df = map_permutations(..., nperm=10_000, seed=1, perm_indices_mode="generator")
 
 Results of the two modes are not comparable row by row at the level of single permutations:
 the observed statistics are the same and the p-values differ by Monte Carlo error.  Keep one
 mode within an analysis.
+
+*Why the shared set is the default.*  It was made the default after it was measured against
+what the per-phenotype streams had passed: the fraction of null phenotypes with
+``pval_perm`` below .05 in simulated admixed cohorts without a causal variant (.045 to .054
+over the scans with and without local ancestry, 9,806 phenotypes each); the same fraction
+for phenotype groups of 1 to 10 in the grouped scan (.045 to .054, 40 simulated cohorts per
+group size); and agreement with tensorQTL 1.0.10 on a brain expression cohort at 10,000
+permutations (the same lead variant for every gene, 6,923 eGenes at FDR .05 against
+tensorQTL's 6,953, 9,065 independent signals against 9,087).  The grouped scan on real
+splicing structure and power were not measured again under the shared set.
 
 Device, logging, and reproducibility helpers
 --------------------------------------------
