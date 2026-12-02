@@ -1,8 +1,10 @@
 import numpy as np
 import pandas as pd
+import pytest
 import torch
 
 from src.localqtl.cis.common import (
+    align_like_casefold,
     dosage_vector_for_covariate,
     residualize_matrix_with_covariates,
     residualize_batch,
@@ -116,3 +118,69 @@ def test_residualize_batch_handles_multiple_channels_per_sample():
     assert D_resid.shape == (m, n, p) and L_resid.shape == (m, n, p - 1)
     (ref_d,) = rez.transform((G[2] * L[2, :, 0] / 2).unsqueeze(0), center=True)
     torch.testing.assert_close(D_resid[2, :, 0], ref_d.squeeze(0), rtol=1e-5, atol=1e-5)
+
+
+def _dosage_vector_frame_first(genotype_df, variant_id, sample_order, missing):
+    """The lookup as up to 0.4.7: order the columns of the whole frame, then take the row."""
+    aligned = align_like_casefold(
+        genotype_df, like=sample_order, axis="columns",
+        what="sample IDs in genotype_df.columns", strict=True,
+    )
+    row = aligned.loc[variant_id].to_numpy(dtype=np.float32, copy=True)
+    if missing is not None:
+        mm = (row == missing)
+        if mm.any():
+            row[mm] = row[~mm].mean(dtype=np.float32) if (~mm).any() else 0.0
+    return row
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.int8])
+@pytest.mark.parametrize("missing", [-9.0, None])
+def test_dosage_vector_for_covariate_equals_frame_first_lookup(toy_data, dtype, missing):
+    genotype_df = toy_data["genotype_df"].astype(dtype)
+    samples = toy_data["samples"]
+    orders = [
+        pd.Index(samples),
+        pd.Index(list(reversed(samples))),
+        pd.Index([s.lower() for s in samples]),          # matched case-insensitively
+        pd.Index([samples[2], samples[0]]),              # a subset, reordered
+    ]
+    for order in orders:
+        for variant_id in genotype_df.index:
+            got = dosage_vector_for_covariate(genotype_df, variant_id, order, missing)
+            want = _dosage_vector_frame_first(genotype_df, variant_id, order, missing)
+            assert got.dtype == np.float32
+            np.testing.assert_array_equal(got, want)
+    # the caller's frame is not written to
+    pd.testing.assert_frame_equal(genotype_df, toy_data["genotype_df"].astype(dtype))
+
+
+def test_dosage_vector_for_covariate_all_missing_row(toy_data):
+    genotype_df = toy_data["genotype_df"].copy()
+    genotype_df.loc["v1_chr1_100"] = -9.0
+    order = pd.Index(toy_data["samples"])
+    got = dosage_vector_for_covariate(genotype_df, "v1_chr1_100", order, -9.0)
+    np.testing.assert_array_equal(got, _dosage_vector_frame_first(genotype_df, "v1_chr1_100", order, -9.0))
+    assert not got.any()
+
+
+def test_dosage_vector_for_covariate_keeps_the_sample_checks(toy_data):
+    genotype_df = toy_data["genotype_df"]
+    samples = toy_data["samples"]
+    with pytest.raises(KeyError, match="not found"):
+        dosage_vector_for_covariate(genotype_df, "v1_chr1_100", pd.Index(samples + ["S9"]), -9.0)
+    clash = genotype_df.rename(columns={samples[1]: samples[0].lower()})
+    with pytest.raises(ValueError, match="Case-insensitive duplicate"):
+        dosage_vector_for_covariate(clash, "v1_chr1_100", pd.Index(samples[:1]), -9.0)
+
+
+def test_dosage_vector_for_covariate_does_not_reorder_the_frame(toy_data, monkeypatch):
+    """One row is read: the frame is never reindexed (a copy of every variant per call)."""
+    def no_frame_reindex(self, *args, **kwargs):
+        raise AssertionError("genotype_df was reindexed")
+
+    monkeypatch.setattr(pd.DataFrame, "reindex", no_frame_reindex)
+    row = dosage_vector_for_covariate(
+        toy_data["genotype_df"], "v2_chr1_200", pd.Index(list(reversed(toy_data["samples"]))), -9.0,
+    )
+    np.testing.assert_array_equal(row, np.array([2, 2, 1, 1], dtype=np.float32))

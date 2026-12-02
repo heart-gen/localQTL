@@ -43,6 +43,27 @@ the GitHub release body from that section and stops if the tag has none.
   Not measured again under the shared set: the grouped scan on real splicing structure, and
   power.
 
+### Fixed
+
+- **`map_independent` no longer copies the genotype table once per conditioning variant.**
+  To read the dosages of one conditioning variant, `dosage_vector_for_covariate` first put the
+  columns of the whole `genotype_df` in the order of the phenotype samples, then took the one
+  row it needed. That is a copy of every variant, made for each seed and each variant added in
+  the forward pass, in both the ungrouped and the grouped search. On a genome-wide table
+  (6,907,284 variants, 207 samples, A100) one call took 1.87 s and the copies were 95 % of the
+  time of `map_independent` (0.4.7, `tensorqtl_flavor` model; 90 % for the `main` model): 235 of
+  6,877 seed phenotypes were reached in ten minutes, where tensorQTL 1.0.10 finished the same
+  search in under nine. The row is now taken first and its samples ordered afterwards, so the
+  cost of a lookup does not depend on the number of variants. The values returned are the same
+  (sample matching stays case-insensitive, with the same errors for unknown or colliding sample
+  IDs), and so are the results of `map_independent`.
+  Measured on that table with this change (10,000 permutations, one run per tool, all on one
+  A100 node, a slower one than the node of the 0.4.7 measurement above): the search finished
+  in 613 s for the `tensorqtl_flavor` model (6,877 seed phenotypes) and 801 s for `main`
+  (6,779), against 661 s for tensorQTL on that node (6,899); one lookup took 2.9 ms. Run with
+  this lookup and with the 0.4.7 lookup, the first 150 seed phenotypes gave identical output
+  tables for both models.
+
 ## [0.4.7] - 2026-11-27
 
 ### Fixed
