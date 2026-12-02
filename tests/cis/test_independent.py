@@ -236,3 +236,50 @@ def test_independent_signals_report_a_consistent_standard_error_for_either_sign(
     assert b.loc["v3", "slope"] > 0 > b.loc["v7", "slope"]
     assert ((ind["slope_se"] > 0) & (ind["slope_se"] < 1)).all()
     np.testing.assert_allclose(ind["slope"] / ind["slope_se"], ind["tstat"], rtol=1e-4)
+
+
+def test_grouped_independent_equals_frame_first_lookup(monkeypatch):
+    """The grouped search conditions on dosages read by ``dosage_vector_for_covariate``; its table
+    with the row-first lookup equals the one obtained with the lookup as up to 0.4.7 (which
+    ordered the columns of the whole frame before taking the row)."""
+    import src.localqtl.cis.independent as independent
+    from src.localqtl.cis.common import align_like_casefold
+
+    rng = np.random.default_rng(7)
+    n, m = 150, 14
+    samples = [f"S{i}" for i in range(n)]
+    G = rng.integers(0, 3, size=(m, n)).astype(np.float32)
+    gdf = pd.DataFrame(G, index=[f"v{i}" for i in range(m)], columns=samples)
+    vdf = pd.DataFrame({"chrom": "chr1", "pos": 100 + 10 * np.arange(m)}, index=gdf.index)
+    y = np.stack([1.0 * G[0] + 0.9 * G[5] + rng.normal(size=n) * 0.5,
+                  0.8 * G[0] + 1.0 * G[5] + rng.normal(size=n) * 0.5])
+    ids = ["geneA", "geneB"]
+    pdf = pd.DataFrame(y, index=ids, columns=samples).astype(np.float32)
+    pos = pd.DataFrame({"chr": "chr1", "start": 170, "end": 170}, index=ids)
+    cov = pd.DataFrame(rng.normal(size=(n, 2)), index=samples, columns=["c1", "c2"])
+    kw = dict(genotype_df=gdf, variant_df=vdf, phenotype_df=pdf, phenotype_pos_df=pos,
+              covariates_df=cov, group_s=pd.Series({i: "grp" for i in ids}), nperm=200,
+              window=1000, device="cpu", seed=3, logger=SimpleLogger(verbose=False))
+    cis_df = map_permutations(**kw)
+    cis_df["qval"] = 1e-6
+
+    calls = []
+
+    def frame_first(genotype_df, variant_id, sample_order, missing):
+        calls.append(variant_id)
+        aligned = align_like_casefold(genotype_df, like=sample_order, axis="columns",
+                                      what="sample IDs in genotype_df.columns", strict=True)
+        row = aligned.loc[variant_id].to_numpy(dtype=np.float32, copy=True)
+        if missing is not None:
+            mm = (row == missing)
+            if mm.any():
+                row[mm] = row[~mm].mean(dtype=np.float32) if (~mm).any() else 0.0
+        return row
+
+    row_first = map_independent(cis_df=cis_df, **kw)
+    monkeypatch.setattr(independent, "dosage_vector_for_covariate", frame_first)
+    reference = map_independent(cis_df=cis_df, **kw)
+
+    assert len(set(calls)) >= 2          # the seed and at least one added variant were conditioned on
+    assert row_first["rank"].max() >= 2  # so the forward pass went past the seed
+    pd.testing.assert_frame_equal(row_first, reference)
